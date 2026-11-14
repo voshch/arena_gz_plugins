@@ -1,7 +1,7 @@
 # arena_gz_plugins
 
 gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
-(`PedSkeletonPlugin`, `ArticulatedDrive`) and a **GUI** plugin (`ViewportCamera`).
+(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
 
@@ -124,6 +124,24 @@ error taken the short way round for a `wraps` joint. Off, the joint moves only
 under its SDF `<dynamics>` damping and friction and its contacts. Joint
 positions go out on `/model/<model>/articulated/state` as `gz.msgs.Double_V`
 at 60 Hz of sim time and right after a placement.
+
+## CarryWeld
+
+World plugin that holds a carried model to a link of a robot on every physics
+step.
+Load it in the world: `<plugin filename="CarryWeld" name="arena_gz_plugins::CarryWeld"/>`.
+The gz service `/world/<world>/carry_weld` takes a `gz.msgs.StringMsg_V` of four
+strings (`weld` or `unweld`, child model, parent model, parent frame) and
+answers a `gz.msgs.Pose`. `weld` resolves the parent frame to its link, a link
+name directly or an SDF frame kept from a fixed joint the URDF to SDF conversion
+lumped (tiago `arm_tool_link` resolves to `arm_7_link`), stores the child's pose
+in that link and replies the child's pose. Each PreUpdate then sets the child's
+world pose with `Model::SetWorldPoseCmd`, which also moves static models, and
+zeroes its canonical link's velocity. Its collisions have bitmask 0 while held,
+so it neither pushes the fingers nor the robot. `unweld`
+drops the hold and replies the child's current world pose. The reply result is
+false when a model or frame is missing or nothing was welded. A hold ends when
+the child or the link is deleted, and the child gets its collision bitmasks back.
 
 ## ViewportCamera
 

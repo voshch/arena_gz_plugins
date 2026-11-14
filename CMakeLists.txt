@@ -79,6 +79,22 @@ install(TARGETS ArticulatedDrive
   LIBRARY DESTINATION lib
 )
 
+add_library(CarryWeld SHARED
+  src/CarryWeld.cc
+)
+target_include_directories(CarryWeld PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(CarryWeld PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-math7::gz-math7
+  sdformat14::sdformat14
+)
+install(TARGETS CarryWeld
+  LIBRARY DESTINATION lib
+)
+
 # GUI plugin: moc the Q_OBJECT header explicitly so its meta-object, vtable and
 # typeinfo are emitted (gz dlopens the plugin and resolves its typeinfo); qrc embeds
 # the card QML.
