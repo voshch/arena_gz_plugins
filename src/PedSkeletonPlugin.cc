@@ -58,7 +58,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <builtin_interfaces/msg/time.hpp>
-#include <arena_people_msgs/msg/pedestrians.hpp>
+#include <arena_people_msgs/msg/pedestrian_frame.hpp>
 
 #include "arena_gz_plugins/BodyRig.hh"
 #include "arena_gz_plugins/PedSkeletonPlugin.hh"
@@ -162,6 +162,21 @@ struct WireFrame
   JointRotations rotations;
   gz::math::Vector3d rootOffset;
   std::unordered_map<std::string, double> drivers;
+};
+
+/// Latest pose, velocity and gait phase of one ped.
+struct PedPose
+{
+  double x{0.0};
+  double y{0.0};
+  double z{0.0};
+  double qx{0.0};
+  double qy{0.0};
+  double qz{0.0};
+  double qw{0.0};
+  double vx{0.0};
+  double vy{0.0};
+  float gaitPhase{0.0f};
 };
 
 /// Per-ped wire buffer and blend weight.
@@ -481,11 +496,11 @@ public:
   rclcpp::Node::SharedPtr rosNode;
   std::unordered_map<
     std::string,
-    rclcpp::Subscription<arena_people_msgs::msg::Pedestrians>::SharedPtr
+    rclcpp::Subscription<arena_people_msgs::msg::PedestrianFrame>::SharedPtr
   > subscriptions;
 
   std::mutex pedsMutex;
-  std::unordered_map<std::string, arena_people_msgs::msg::Pedestrian> pedState;
+  std::unordered_map<std::string, PedPose> pedState;
   std::unordered_map<std::string, uint64_t> pedSeq;
 
   // ped topics end in this, <topic_suffix> in the plugin SDF
@@ -550,33 +565,56 @@ public:
     }
   }
 
+  /// True when row i of the frame has a joint with a rotation.
+  static bool HasBody(const arena_people_msgs::msg::PedestrianFrame & msg, std::size_t i)
+  {
+    const std::size_t jointCount = msg.joints.size();
+    for (std::size_t j = 0; j < jointCount; ++j)
+    {
+      const std::size_t at = (i * jointCount + j) * 4;
+      if (at + 3 < msg.body_rotations.size() && !std::isnan(msg.body_rotations[at]))
+        return true;
+    }
+    return false;
+  }
+
   static double StampSeconds(const builtin_interfaces::msg::Time & stamp)
   {
     return static_cast<double>(stamp.sec) + stamp.nanosec * 1e-9;
   }
 
-  /// Buffer one ped's wire body pose and driven joint angles. Caller holds
-  /// pedsMutex.
-  void PushWireFrame(
-    const arena_people_msgs::msg::Pedestrians & msg,
-    const arena_people_msgs::msg::Pedestrian & ped)
+  /// Buffer row i of a frame's wire body pose and driven joint angles. Caller
+  /// holds pedsMutex.
+  void PushWireFrame(const arena_people_msgs::msg::PedestrianFrame & msg, std::size_t i)
   {
-    const auto & joints = ped.joint_state;
-    const bool ownStamp =
-      joints.header.stamp.sec != 0 || joints.header.stamp.nanosec != 0;
     WireFrame frame;
-    frame.stamp = StampSeconds(ownStamp ? joints.header.stamp : msg.header.stamp);
-    const auto & body = ped.body;
-    for (std::size_t i = 0; i < body.joints.size() && i < body.rotations.size(); ++i)
+    frame.stamp = StampSeconds(msg.header.stamp);
+    const std::size_t jointCount = msg.joints.size();
+    for (std::size_t j = 0; j < jointCount; ++j)
     {
-      const auto & q = body.rotations[i];
-      frame.rotations[body.joints[i]] = gz::math::Quaterniond(q.w, q.x, q.y, q.z).Normalized();
+      const std::size_t at = (i * jointCount + j) * 4;
+      if (at + 3 >= msg.body_rotations.size())
+        break;
+      const float x = msg.body_rotations[at];
+      const float y = msg.body_rotations[at + 1];
+      const float z = msg.body_rotations[at + 2];
+      const float w = msg.body_rotations[at + 3];
+      if (std::isnan(x) || std::isnan(y) || std::isnan(z) || std::isnan(w))
+        continue;
+      frame.rotations[msg.joints[j]] = gz::math::Quaterniond(w, x, y, z).Normalized();
     }
-    frame.rootOffset = gz::math::Vector3d(
-      body.root_offset.x, body.root_offset.y, body.root_offset.z);
-    for (std::size_t i = 0; i < joints.name.size() && i < joints.position.size(); ++i)
-      frame.drivers[joints.name[i]] = joints.position[i];
-    auto & driver = boneDrivers[ped.name];
+    if (3 * i + 2 < msg.body_root_offset.size())
+      frame.rootOffset = gz::math::Vector3d(
+        msg.body_root_offset[3 * i], msg.body_root_offset[3 * i + 1],
+        msg.body_root_offset[3 * i + 2]);
+    if (i + 1 < msg.driven_offset.size())
+    {
+      const std::size_t end = std::min<std::size_t>(
+        {msg.driven_offset[i + 1], msg.driven_name.size(), msg.driven_position.size()});
+      for (std::size_t k = msg.driven_offset[i]; k < end; ++k)
+        frame.drivers[msg.driven_name[k]] = msg.driven_position[k];
+    }
+    auto & driver = boneDrivers[msg.name[i]];
     driver.frames.push_back(std::move(frame));
     if (driver.frames.size() > kAngleBufferLen)
       driver.frames.pop_front();
@@ -588,22 +626,41 @@ public:
       return;
     gzmsg << "[PedSkeletonPlugin] subscribing to " << topic << "\n";
     subscriptions[topic] =
-      rosNode->create_subscription<arena_people_msgs::msg::Pedestrians>(
+      rosNode->create_subscription<arena_people_msgs::msg::PedestrianFrame>(
         topic, rclcpp::QoS(10),
-        [this, topic](arena_people_msgs::msg::Pedestrians::SharedPtr msg)
+        [this, topic](arena_people_msgs::msg::PedestrianFrame::SharedPtr msg)
         {
           std::lock_guard<std::mutex> lock(pedsMutex);
           std::unordered_set<std::string> names;
-          for (const auto & ped : msg->pedestrians)
+          for (std::size_t i = 0; i < msg->name.size(); ++i)
           {
-            names.insert(ped.name);
-            pedState[ped.name] = ped;
-            ++pedSeq[ped.name];
-            pendingRemovals.erase(ped.name);  // reappeared before removal ran
-            if (!ped.model_uri.empty())
-              pedModelPath[ped.name] = ped.model_uri;
-            if (!ped.body.joints.empty() || !ped.joint_state.name.empty())
-              PushWireFrame(*msg, ped);
+            const std::string & name = msg->name[i];
+            names.insert(name);
+            PedPose & state = pedState[name];
+            if (3 * i + 2 < msg->position.size() && 3 * i + 2 < msg->linear.size())
+            {
+              state.x = msg->position[3 * i];
+              state.y = msg->position[3 * i + 1];
+              state.z = msg->position[3 * i + 2];
+              state.vx = msg->linear[3 * i];
+              state.vy = msg->linear[3 * i + 1];
+            }
+            if (4 * i + 3 < msg->orientation.size())
+            {
+              state.qx = msg->orientation[4 * i];
+              state.qy = msg->orientation[4 * i + 1];
+              state.qz = msg->orientation[4 * i + 2];
+              state.qw = msg->orientation[4 * i + 3];
+            }
+            state.gaitPhase = i < msg->gait_phase.size() ? msg->gait_phase[i] : 0.0f;
+            ++pedSeq[name];
+            pendingRemovals.erase(name);  // reappeared before removal ran
+            if (i < msg->model_uri.size() && !msg->model_uri[i].empty())
+              pedModelPath[name] = msg->model_uri[i];
+            const bool driven =
+              i + 1 < msg->driven_offset.size() && msg->driven_offset[i + 1] > msg->driven_offset[i];
+            if (HasBody(*msg, i) || driven)
+              PushWireFrame(*msg, i);
           }
           // Names present last message but gone now are ejected: drop their
           // state and queue the actor for removal.
@@ -884,7 +941,7 @@ void PedSkeletonPlugin::PreUpdate(
   if (!dataPtr->enabled || _info.paused)
     return;
 
-  std::unordered_map<std::string, arena_people_msgs::msg::Pedestrian> snapshot;
+  std::unordered_map<std::string, PedPose> snapshot;
   std::unordered_map<std::string, uint64_t> seqSnapshot;
   std::unordered_map<std::string, std::string> modelPaths;
   std::unordered_set<std::string> removals;
@@ -958,13 +1015,12 @@ void PedSkeletonPlugin::PreUpdate(
 #endif
 
       const gz::math::Quaterniond orientation(
-        ped.pose.orientation.w, ped.pose.orientation.x,
-        ped.pose.orientation.y, ped.pose.orientation.z);
+        ped.qw, ped.qx, ped.qy, ped.qz);
       gz::math::Pose3d worldPose(
         gz::math::Vector3d(
-          ped.pose.position.x + ped.twist.linear.x * elapsed,
-          ped.pose.position.y + ped.twist.linear.y * elapsed,
-          ped.pose.position.z) +
+          ped.x + ped.vx * elapsed,
+          ped.y + ped.vy * elapsed,
+          ped.z) +
         orientation.RotateVector(gz::math::Vector3d(0.0, 0.0, groundZ)),
         orientation);
       SetComponent<gz::sim::components::Pose>(_ecm, entity, gz::math::Pose3d::Zero);
@@ -982,19 +1038,19 @@ void PedSkeletonPlugin::PreUpdate(
 
       // Idle peds stand (real-time stand clip); moving peds walk with the clip
       // phased to ground speed so the feet stay planted.
-      const double speed = std::hypot(ped.twist.linear.x, ped.twist.linear.y);
+      const double speed = std::hypot(ped.vx, ped.vy);
       auto & cursor = dataPtr->animTime[pedName];
       if (speed > kIdleSpeed)
       {
         SetComponent<gz::sim::components::AnimationName>(
           _ecm, entity, std::string(kWalkAnimName));
-        if (ped.gait_phase > 0.0f && tmpl != nullptr && tmpl->walkClipSeconds > 0.0)
+        if (ped.gaitPhase > 0.0f && tmpl != nullptr && tmpl->walkClipSeconds > 0.0)
         {
           // Absolute phase lock to the ROS-side gait: this formula must match
           // GaitGenerator's cadence in gait.py (_gait_walk/_gait_run).
           const double phaseRate = kTwoPi * std::clamp(0.4 + 0.55 * speed, 0.4, 2.2);
           const double phaseSeconds =
-            (ped.gait_phase + phaseRate * elapsed) / kTwoPi * tmpl->walkClipSeconds;
+            (ped.gaitPhase + phaseRate * elapsed) / kTwoPi * tmpl->walkClipSeconds;
           cursor = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(phaseSeconds));
         }
@@ -1055,13 +1111,12 @@ void PedSkeletonPlugin::PreUpdate(
       }
 #endif
       const gz::math::Quaterniond orientation(
-        ped.pose.orientation.w, ped.pose.orientation.x,
-        ped.pose.orientation.y, ped.pose.orientation.z);
+        ped.qw, ped.qx, ped.qy, ped.qz);
       const gz::math::Pose3d worldPose(
         gz::math::Vector3d(
-          ped.pose.position.x,
-          ped.pose.position.y,
-          ped.pose.position.z) +
+          ped.x,
+          ped.y,
+          ped.z) +
         orientation.RotateVector(gz::math::Vector3d(0.0, 0.0, groundZ)),
         orientation);
       SetComponent<gz::sim::components::Pose>(_ecm, entity, gz::math::Pose3d::Zero);

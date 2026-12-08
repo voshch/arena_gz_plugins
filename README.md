@@ -5,7 +5,7 @@ gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
 
 ## PedSkeletonPlugin
 
-Drives Gazebo **actor** pedestrians from the `arena_peds` topic: it positions
+Drives Gazebo **actor** pedestrians from the `arena_peds` topic (`arena_people_msgs/PedestrianFrame`): it positions
 each actor and poses its skeleton per bone from the wire body pose, so the
 in-sim body renders the same articulated gait as Isaac.
 
@@ -14,7 +14,7 @@ in-sim body renders the same articulated gait as Isaac.
 `Configure` starts an `rclcpp` node on a dedicated spin thread that discovers and
 subscribes to every `*/arena_peds` topic (any number of env namespaces), or to
 every topic ending in `<topic_suffix>` when the plugin SDF sets one. Each `PreUpdate` (sim thread) snapshots the latest pedestrian state and,
-for every actor whose `Name` matches a `Pedestrian.name`:
+for every actor whose `Name` matches a frame row's `name`:
 
 1. **Position** — sets `components::TrajectoryPose` to the ped's world pose and
    zeroes `components::Pose`. gz renders an actor at `Pose * TrajectoryPose`, so
@@ -23,7 +23,7 @@ for every actor whose `Name` matches a `Pedestrian.name`:
    on each fresh sample, clamped to `kMaxExtrap`) so the body slides smoothly instead
    of stepping.
 2. **Skeleton**: sets `components::BoneTransforms`, the local transform of every
-   skin bone, from the ped's `body` and `joint_state` (see below). Templates that cannot be
+   skin bone, from the ped's `body_rotations` row and driven joints (see below). Templates that cannot be
    bone-driven fall back to the clip scrub: when moving, `components::AnimationName`
    is the `walk` clip and `components::AnimationTime` advances by
    `speed / kWalkRefSpeed` per second, where `kWalkRefSpeed` is walk.dae's natural
@@ -52,14 +52,14 @@ sole points and `drivers` the driven joints with their `bones` and `axes`. A fil
 `rig/version` above 1 is ignored with a warning. Wire joints the rig lacks are ignored
 and rig joints missing from the wire stay in their stance.
 The rest pose is the `idle` clip's first frame per bone (the skin transform for the
-root and for bones without a channel). Each tick the ped's `Pedestrian.body`, buffered
+root and for bones without a channel). Each tick the ped's `body_rotations` row (a NaN rotation keeps the joint's stance), buffered
 per ped and sampled 1.5 periods behind sim time, composes down the joint parents to a
 world rotation per joint `G`, a mapped bone's world rotation is `G * offset`, a chain
 bone takes the cumulative weight share of its joint's angle, and the bone's local
-rotation is taken against its parent bone. `root_offset` moves the top bone. Bones
+rotation is taken against its parent bone. `body_root_offset` moves the top bone. Bones
 the rig does not map keep their neutral local rotation, the first frame of an optional
 `neutral` clip (the rest pose without one) with the mapped bones at the stance. Each
-`joint_state` entry turns its driver's bone about its axis on top of that neutral
+driven joint (`driven_name`, `driven_position`) turns its driver's bone about its axis on top of that neutral
 rotation. A blend weight slerps from the rest pose to that wire pose and ramps to zero
 when the wire is older than 0.5 s, so a ped without a fresh wire shows the rest pose.
 The actor then stands on its lowest sole point: a heel and a toe point per foot, the
