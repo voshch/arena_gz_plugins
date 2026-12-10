@@ -1,7 +1,7 @@
 # arena_gz_plugins
 
 gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
-(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RenderPoses`) and a **GUI** plugin (`ViewportCamera`).
+(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RenderPoses`, `ClockPublisher`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
 
@@ -151,6 +151,24 @@ Shows another simulator's physics in a gazebo world without physics
 link poses it names, then pauses the world until the next packet. One world
 iteration renders the sensors of a single due time, so the last 160 us before a
 stamp run as eight iterations.
+
+## ClockPublisher
+
+World plugin that publishes sim time on `/clock`, injected into every world by
+`gazebo.launch.py` except the physics-off one, whose time the pose packets set.
+Its `Reset` keeps the plugin, and a period set at run time, through a world
+reset (gz reloads a system without one). A time goes out when it is the first past a multiple of
+`<period>` (seconds, default 0.02, 0 = every physics step), when sim is paused at
+it (a pause or the end of a step request) and when it is behind the last one (a
+reset). A time never goes out twice in a row. The gz service
+`/world/<world>/clock_period` takes a new period as a `gz.msgs.Double` and answers
+a `gz.msgs.Boolean`.
+
+```xml
+<plugin filename="ClockPublisher" name="arena_gz_plugins::ClockPublisher">
+  <period>0.02</period>
+</plugin>
+```
 
 ## ViewportCamera
 

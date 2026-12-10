@@ -29,6 +29,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(tf2_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
+find_package(rosgraph_msgs REQUIRED)
 find_package(viewport_control_msgs REQUIRED)
 
 add_library(PedSkeletonPlugin SHARED
@@ -113,6 +114,22 @@ install(TARGETS RenderPoses
   LIBRARY DESTINATION lib
 )
 
+add_library(ClockPublisher SHARED
+  src/ClockPublisher.cc
+)
+target_include_directories(ClockPublisher PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(ClockPublisher PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  rclcpp::rclcpp
+  ${rosgraph_msgs_TARGETS}
+)
+install(TARGETS ClockPublisher
+  LIBRARY DESTINATION lib
+)
+
 # GUI plugin: moc the Q_OBJECT header explicitly so its meta-object, vtable and
 # typeinfo are emitted (gz dlopens the plugin and resolves its typeinfo); qrc embeds
 # the card QML.
@@ -148,5 +165,22 @@ install(TARGETS ViewportCamera
 install(DIRECTORY include/
   DESTINATION include
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_gtest(test_clock_gate test/test_clock_gate.cc)
+  target_include_directories(test_clock_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_ros_isolated_gtest(test_clock_publisher test/test_clock_publisher.cc
+    ENV
+      GZ_PARTITION=arena_gz_plugins_test
+      GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:ClockPublisher>
+  )
+  add_dependencies(test_clock_publisher ClockPublisher)
+  target_link_libraries(test_clock_publisher
+    gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    rclcpp::rclcpp
+    ${rosgraph_msgs_TARGETS}
+  )
+endif()
 
 ament_package()
