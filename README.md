@@ -1,7 +1,7 @@
 # arena_gz_plugins
 
 gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
-(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`) and a **GUI** plugin (`ViewportCamera`).
+(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RenderPoses`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
 
@@ -142,6 +142,15 @@ so it neither pushes the fingers nor the robot. `unweld`
 drops the hold and replies the child's current world pose. The reply result is
 false when a model or frame is missing or nothing was welded. A hold ends when
 the child or the link is deleted, and the child gets its collision bitmasks back.
+
+## RenderPoses
+
+Shows another simulator's physics in a gazebo world without physics
+(`sim:=gazebo` with another `sim.physics`). Each `tf2_msgs/TFMessage` on
+`/gazebo/render/poses` moves the world clock to its stamp, sets the model and
+link poses it names, then pauses the world until the next packet. One world
+iteration renders the sensors of a single due time, so the last 160 us before a
+stamp run as eight iterations.
 
 ## ViewportCamera
 

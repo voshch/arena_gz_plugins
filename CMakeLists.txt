@@ -27,6 +27,7 @@ find_package(tf2_ros REQUIRED)
 find_package(arena_people_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(tf2_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(viewport_control_msgs REQUIRED)
 
@@ -92,6 +93,23 @@ target_link_libraries(CarryWeld PUBLIC
   sdformat14::sdformat14
 )
 install(TARGETS CarryWeld
+  LIBRARY DESTINATION lib
+)
+
+add_library(RenderPoses SHARED
+  src/RenderPoses.cc
+)
+target_include_directories(RenderPoses PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(RenderPoses PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-math7::gz-math7
+  rclcpp::rclcpp
+  ${tf2_msgs_TARGETS}
+)
+install(TARGETS RenderPoses
   LIBRARY DESTINATION lib
 )
 
