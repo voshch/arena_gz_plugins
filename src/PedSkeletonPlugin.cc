@@ -19,6 +19,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -61,6 +62,7 @@
 #include <arena_people_msgs/msg/pedestrian_frame.hpp>
 
 #include "arena_gz_plugins/BodyRig.hh"
+#include "arena_gz_plugins/RenderDomains.hh"
 #include "arena_gz_plugins/PedSkeletonPlugin.hh"
 
 namespace arena_gz_plugins
@@ -493,7 +495,7 @@ static void LoadBoneDrive(CachedActor & entry, const std::string & actorFile)
 class PedSkeletonPluginPrivate
 {
 public:
-  rclcpp::Node::SharedPtr rosNode;
+  std::vector<rclcpp::Node::SharedPtr> rosNodes;
   std::unordered_map<
     std::string,
     rclcpp::Subscription<arena_people_msgs::msg::PedestrianFrame>::SharedPtr
@@ -550,16 +552,19 @@ public:
   /// ROS executor loop: owns subscription creation and periodic discovery.
   void SpinLoop()
   {
-    rclcpp::executors::SingleThreadedExecutor exec;
-    exec.add_node(rosNode);
+    std::vector<std::unique_ptr<rclcpp::executors::SingleThreadedExecutor>> executors;
+    for (const auto & node : rosNodes)
+      executors.push_back(RenderDomainExecutor(node));
     int discoveryClock = 40;  // trigger discovery on the first iteration
-    while (rclcpp::ok() && !stopSpin)
+    while (!stopSpin && std::all_of(rosNodes.begin(), rosNodes.end(), [](const auto & node) {return node->get_node_base_interface()->get_context()->is_valid();}))
     {
-      exec.spin_some(50ms);
+      for (auto & exec : executors)
+        exec->spin_some(50ms / executors.size());
       if (++discoveryClock >= 40)  // ~2 s at the 50 ms cadence
       {
         discoveryClock = 0;
-        DiscoverTopics();
+        for (const auto & node : rosNodes)
+          DiscoverTopics(node);
       }
       std::this_thread::sleep_for(10ms);
     }
@@ -620,15 +625,16 @@ public:
       driver.frames.pop_front();
   }
 
-  void SubscribeTopic(const std::string & topic)
+  void SubscribeTopic(const rclcpp::Node::SharedPtr & node, const std::string & topic)
   {
-    if (subscriptions.count(topic))
+    const std::string key = std::to_string(node->get_node_base_interface()->get_context()->get_domain_id()) + topic;
+    if (subscriptions.count(key))
       return;
     gzmsg << "[PedSkeletonPlugin] subscribing to " << topic << "\n";
-    subscriptions[topic] =
-      rosNode->create_subscription<arena_people_msgs::msg::PedestrianFrame>(
+    subscriptions[key] =
+      node->create_subscription<arena_people_msgs::msg::PedestrianFrame>(
         topic, rclcpp::QoS(10),
-        [this, topic](arena_people_msgs::msg::PedestrianFrame::SharedPtr msg)
+        [this, key](arena_people_msgs::msg::PedestrianFrame::SharedPtr msg)
         {
           std::lock_guard<std::mutex> lock(pedsMutex);
           std::unordered_set<std::string> names;
@@ -664,7 +670,7 @@ public:
           }
           // Names present last message but gone now are ejected: drop their
           // state and queue the actor for removal.
-          auto & prev = topicPeds[topic];
+          auto & prev = topicPeds[key];
           for (const auto & name : prev)
           {
             if (!names.count(name))
@@ -681,16 +687,14 @@ public:
   }
 
   /// Scan all advertised topics ending in the topic suffix and subscribe.
-  void DiscoverTopics()
+  void DiscoverTopics(const rclcpp::Node::SharedPtr & node)
   {
-    if (!rosNode)
-      return;
     const std::string & suffix = topicSuffix;
-    for (const auto & [topic, types] : rosNode->get_topic_names_and_types())
+    for (const auto & [topic, types] : node->get_topic_names_and_types())
     {
       if (topic.size() >= suffix.size() &&
           topic.compare(topic.size() - suffix.size(), suffix.size(), suffix) == 0)
-        SubscribeTopic(topic);
+        SubscribeTopic(node, topic);
     }
   }
 
@@ -924,10 +928,7 @@ void PedSkeletonPlugin::Configure(
          << "actors keep the clip-scrub path\n";
 #endif
 
-  if (!rclcpp::ok())
-    rclcpp::init(0, nullptr);
-
-  dataPtr->rosNode = std::make_shared<rclcpp::Node>("ped_actor_plugin");
+  dataPtr->rosNodes = RenderDomainNodes("ped_actor_plugin");
   dataPtr->spinThread =
     std::thread(&PedSkeletonPluginPrivate::SpinLoop, dataPtr.get());
 

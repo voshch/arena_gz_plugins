@@ -170,6 +170,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_ros REQUIRED)
   ament_add_gtest(test_clock_gate test/test_clock_gate.cc)
   target_include_directories(test_clock_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_render_barrier test/test_render_barrier.cc)
+  target_include_directories(test_render_barrier PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   ament_add_ros_isolated_gtest(test_clock_publisher test/test_clock_publisher.cc
     ENV
       GZ_PARTITION=arena_gz_plugins_test

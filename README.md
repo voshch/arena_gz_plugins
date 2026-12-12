@@ -152,6 +152,17 @@ link poses it names, then pauses the world until the next packet. One world
 iteration renders the sensors of a single due time, so the last 160 us before a
 stamp run as eight iterations.
 
+With `ARENA_RENDER_DOMAINS` set (comma separated ROS domains) it subscribes
+`/gazebo/render/poses` in each of them, so several runtimes share one Gazebo.
+It keeps one queue per domain and steps to the earliest head stamp once every
+domain holds a packet, placing every queued packet at or before that stamp
+first, so the clock stays monotone and each runtime's frames carry its own
+stamps. A domain that published and then stays silent for 30 s (its runtime
+crashed or stopped) no longer holds the others back. It rejoins with its next
+packet, whose stamp may by then be behind the world clock. A domain that has not
+published yet holds every other one, so runtimes start together.
+`PedSkeletonPlugin` subscribes `*/arena_peds` in the same domains.
+
 ## ClockPublisher
 
 World plugin that publishes sim time on `/clock`, injected into every world by
