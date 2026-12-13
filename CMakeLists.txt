@@ -109,9 +109,22 @@ target_link_libraries(RenderPoses PUBLIC
   gz-math7::gz-math7
   rclcpp::rclcpp
   ${tf2_msgs_TARGETS}
+  ${builtin_interfaces_TARGETS}
 )
 install(TARGETS RenderPoses
   LIBRARY DESTINATION lib
+)
+
+add_executable(render_restamp
+  src/render_restamp.cc
+)
+target_include_directories(render_restamp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(render_restamp
+  rclcpp::rclcpp
+  ${builtin_interfaces_TARGETS}
+)
+install(TARGETS render_restamp
+  DESTINATION lib/${PROJECT_NAME}
 )
 
 add_library(ClockPublisher SHARED
@@ -172,6 +185,12 @@ if(BUILD_TESTING)
   target_include_directories(test_clock_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   ament_add_gtest(test_render_barrier test/test_render_barrier.cc)
   target_include_directories(test_render_barrier PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_render_restamp test/test_render_restamp.cc)
+  target_include_directories(test_render_restamp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_render_restamp
+    rclcpp::rclcpp
+    ${sensor_msgs_TARGETS}
+  )
   ament_add_ros_isolated_gtest(test_clock_publisher test/test_clock_publisher.cc
     ENV
       GZ_PARTITION=arena_gz_plugins_test

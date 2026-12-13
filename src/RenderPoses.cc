@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <gz/common/Console.hh>
 #include <gz/math/Pose3.hh>
 #include <gz/msgs/physics.pb.h>
 #include <gz/plugin/Register.hh>
@@ -23,6 +24,7 @@
 #include <gz/sim/components/PhysicsCmd.hh>
 #include <gz/sim/components/Pose.hh>
 
+#include <builtin_interfaces/msg/duration.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 
@@ -57,8 +59,13 @@ struct PacketSource
 {
   rclcpp::Node::SharedPtr node;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr subscription;
+  rclcpp::Publisher<builtin_interfaces::msg::Duration>::SharedPtr offsetPub;
   std::deque<tf2_msgs::msg::TFMessage::ConstSharedPtr> packets;
+  std::optional<std::chrono::steady_clock::duration> last;
   std::optional<std::chrono::steady_clock::time_point> arrived;
+  std::chrono::steady_clock::duration offset{0};
+  std::size_t domain{0};
+  Skip skipped{Skip::kNone};
   std::thread spin;
 };
 
@@ -112,25 +119,59 @@ public:
     _ecm.SetComponentData<gz::sim::components::PhysicsCmd>(world, physics);
   }
 
-  /// The earliest head stamp once every live source holds a packet. Caller holds mutex.
-  std::optional<std::chrono::steady_clock::duration> Ready() const
+  /// The barrier over every source's first packet ahead of _simTime. Caller holds mutex.
+  Barrier Ready(std::chrono::steady_clock::duration _simTime) const
   {
     std::vector<DomainHead> heads;
     heads.reserve(sources.size());
     for (const auto & source : sources) {
-      DomainHead head{std::nullopt, source->arrived};
-      if (!source->packets.empty())
-        head.stamp = Stamp(*source->packets.front());
+      DomainHead head{std::nullopt, source->last, source->arrived, source->offset};
+      for (const auto & packet : source->packets) {
+        if (Stamp(*packet) + source->offset > _simTime + kTolerance) {
+          head.stamp = Stamp(*packet);
+          break;
+        }
+      }
       heads.push_back(head);
     }
-    return EarliestHead(heads, std::chrono::steady_clock::now(), kSilence);
+    return EarliestHead(heads, _simTime - kTolerance, std::chrono::steady_clock::now(), kSilence, started);
+  }
+
+  /// Take each source's new offset and log each whose offset or reason not to hold the others changed. Caller holds mutex.
+  void Report(const Barrier & _barrier)
+  {
+    for (std::size_t i = 0; i < sources.size(); ++i) {
+      auto & source = *sources[i];
+      if (_barrier.offsets[i] != source.offset) {
+        source.offset = _barrier.offsets[i];
+        PublishOffset(source);
+        gzwarn << "[RenderPoses] domain " << source.domain << " is behind the world clock, it now runs " << std::chrono::duration<double>(source.offset).count() << " s behind it and its frames are moved back by that much" << std::endl;
+      }
+      if (_barrier.skipped[i] == source.skipped)
+        continue;
+      source.skipped = _barrier.skipped[i];
+      if (source.skipped == Skip::kSilent)
+        gzwarn << "[RenderPoses] domain " << source.domain << " has been silent for " << std::chrono::duration_cast<std::chrono::seconds>(kSilence).count() << " s, the others no longer wait for it" << std::endl;
+      else
+        gzmsg << "[RenderPoses] domain " << source.domain << " holds the others again" << std::endl;
+    }
+  }
+
+  /// Publish the offset of _source in its domain, where render_restamp moves its frames back by it.
+  static void PublishOffset(const PacketSource & _source)
+  {
+    builtin_interfaces::msg::Duration offset;
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(_source.offset).count();
+    offset.sec = static_cast<std::int32_t>(ns / 1000000000);
+    offset.nanosec = static_cast<std::uint32_t>(ns % 1000000000);
+    _source.offsetPub->publish(offset);
   }
 
   /// Place and drop every queued packet stamped at or before _target. Caller holds mutex.
   void PlaceUpTo(gz::sim::EntityComponentManager & _ecm, std::chrono::steady_clock::duration _target)
   {
     for (auto & source : sources) {
-      while (!source->packets.empty() && Stamp(*source->packets.front()) <= _target + kTolerance) {
+      while (!source->packets.empty() && Stamp(*source->packets.front()) + source->offset <= _target + kTolerance) {
         for (const auto & transform : source->packets.front()->transforms)
           Place(_ecm, transform);
         source->packets.pop_front();
@@ -146,6 +187,7 @@ public:
   std::condition_variable arrived;
   std::vector<std::unique_ptr<PacketSource>> sources;
   std::optional<std::chrono::steady_clock::duration> target;
+  std::optional<std::chrono::steady_clock::time_point> started;
   bool placed{false};
 
   std::atomic<bool> stop{false};
@@ -169,6 +211,9 @@ void RenderPoses::Configure(
   for (auto & node : RenderDomainNodes("gazebo_render_poses")) {
     auto source = std::make_unique<PacketSource>();
     source->node = node;
+    source->domain = node->get_node_base_interface()->get_context()->get_domain_id();
+    source->offsetPub = node->create_publisher<builtin_interfaces::msg::Duration>("/gazebo/render/offset", rclcpp::QoS(1).reliable().transient_local());
+    RenderPosesPrivate::PublishOffset(*source);
     PacketSource * queue = source.get();
     source->subscription = node->create_subscription<tf2_msgs::msg::TFMessage>(
       "/gazebo/render/poses", rclcpp::QoS(100).reliable(),
@@ -177,8 +222,11 @@ void RenderPoses::Configure(
           return;
         {
           std::lock_guard<std::mutex> lock(dataPtr->mutex);
+          queue->last = Stamp(*_packet);
           queue->packets.push_back(std::move(_packet));
           queue->arrived = std::chrono::steady_clock::now();
+          if (!dataPtr->started)
+            dataPtr->started = queue->arrived;
         }
         dataPtr->arrived.notify_one();
       });
@@ -203,9 +251,13 @@ void RenderPoses::PreUpdate(
     dataPtr->placed = false;
   }
   if (!target && _info.paused)
-    dataPtr->arrived.wait_for(lock, kPausedWait, [this]() {return dataPtr->Ready().has_value();});
-  if (!target)
-    target = dataPtr->Ready();
+    dataPtr->arrived.wait_for(lock, kPausedWait, [this, &_info]() {return dataPtr->Ready(_info.simTime).target.has_value();});
+  if (!target) {
+    dataPtr->PlaceUpTo(_ecm, _info.simTime);
+    const auto barrier = dataPtr->Ready(_info.simTime);
+    dataPtr->Report(barrier);
+    target = barrier.target;
+  }
 
   if (target) {
     if (!dataPtr->placed && *target - kSensorWindow <= _info.simTime + kTolerance) {

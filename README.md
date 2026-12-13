@@ -157,10 +157,15 @@ With `ARENA_RENDER_DOMAINS` set (comma separated ROS domains) it subscribes
 It keeps one queue per domain and steps to the earliest head stamp once every
 domain holds a packet, placing every queued packet at or before that stamp
 first, so the clock stays monotone and each runtime's frames carry its own
-stamps. A domain that published and then stays silent for 30 s (its runtime
-crashed or stopped) no longer holds the others back. It rejoins with its next
-packet, whose stamp may by then be behind the world clock. A domain that has not
-published yet holds every other one, so runtimes start together.
+stamps. A domain whose last packet is behind the world clock (it joined late,
+restarted or rejoined) is moved onto it: from then on its stamps count that far
+later, it holds the others like any domain, and the plugin publishes the offset
+on `/gazebo/render/offset` in its domain. The runtime bridges its frames through
+`render_restamp`, which moves each frame back by that offset onto the runtime's
+own clock. A domain that stays
+silent for 30 s (since its last packet, or since the first packet of any domain
+if it has not published yet) no longer holds the others back and rejoins with
+its next packet. A paused runtime holds the others for up to these 30 s.
 `PedSkeletonPlugin` subscribes `*/arena_peds` in the same domains.
 
 ## ClockPublisher
