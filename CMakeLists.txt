@@ -97,6 +97,23 @@ install(TARGETS CarryWeld
   LIBRARY DESTINATION lib
 )
 
+add_library(ObjectPoses SHARED
+  src/ObjectPoses.cc
+)
+target_include_directories(ObjectPoses PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(ObjectPoses PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-math7::gz-math7
+  rclcpp::rclcpp
+  ${tf2_msgs_TARGETS}
+)
+install(TARGETS ObjectPoses
+  LIBRARY DESTINATION lib
+)
+
 add_library(RenderPoses SHARED
   src/RenderPoses.cc
 )
@@ -201,6 +218,17 @@ if(BUILD_TESTING)
     gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
     rclcpp::rclcpp
     ${rosgraph_msgs_TARGETS}
+  )
+  ament_add_ros_isolated_gtest(test_object_poses test/test_object_poses.cc
+    ENV
+      GZ_PARTITION=arena_gz_plugins_object_poses_test
+      GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:ObjectPoses>
+  )
+  add_dependencies(test_object_poses ObjectPoses)
+  target_link_libraries(test_object_poses
+    gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    rclcpp::rclcpp
+    ${tf2_msgs_TARGETS}
   )
 endif()
 
