@@ -27,7 +27,9 @@ find_package(tf2_ros REQUIRED)
 find_package(arena_people_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(tf2_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
+find_package(rosgraph_msgs REQUIRED)
 find_package(viewport_control_msgs REQUIRED)
 
 add_library(PedSkeletonPlugin SHARED
@@ -95,6 +97,52 @@ install(TARGETS CarryWeld
   LIBRARY DESTINATION lib
 )
 
+add_library(RenderPoses SHARED
+  src/RenderPoses.cc
+)
+target_include_directories(RenderPoses PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(RenderPoses PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-math7::gz-math7
+  rclcpp::rclcpp
+  ${tf2_msgs_TARGETS}
+  ${builtin_interfaces_TARGETS}
+)
+install(TARGETS RenderPoses
+  LIBRARY DESTINATION lib
+)
+
+add_executable(render_restamp
+  src/render_restamp.cc
+)
+target_include_directories(render_restamp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(render_restamp
+  rclcpp::rclcpp
+  ${builtin_interfaces_TARGETS}
+)
+install(TARGETS render_restamp
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+add_library(ClockPublisher SHARED
+  src/ClockPublisher.cc
+)
+target_include_directories(ClockPublisher PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(ClockPublisher PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  rclcpp::rclcpp
+  ${rosgraph_msgs_TARGETS}
+)
+install(TARGETS ClockPublisher
+  LIBRARY DESTINATION lib
+)
+
 # GUI plugin: moc the Q_OBJECT header explicitly so its meta-object, vtable and
 # typeinfo are emitted (gz dlopens the plugin and resolves its typeinfo); qrc embeds
 # the card QML.
@@ -130,5 +178,30 @@ install(TARGETS ViewportCamera
 install(DIRECTORY include/
   DESTINATION include
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_gtest(test_clock_gate test/test_clock_gate.cc)
+  target_include_directories(test_clock_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_render_barrier test/test_render_barrier.cc)
+  target_include_directories(test_render_barrier PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_render_restamp test/test_render_restamp.cc)
+  target_include_directories(test_render_restamp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_render_restamp
+    rclcpp::rclcpp
+    ${sensor_msgs_TARGETS}
+  )
+  ament_add_ros_isolated_gtest(test_clock_publisher test/test_clock_publisher.cc
+    ENV
+      GZ_PARTITION=arena_gz_plugins_test
+      GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:ClockPublisher>
+  )
+  add_dependencies(test_clock_publisher ClockPublisher)
+  target_link_libraries(test_clock_publisher
+    gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    rclcpp::rclcpp
+    ${rosgraph_msgs_TARGETS}
+  )
+endif()
 
 ament_package()

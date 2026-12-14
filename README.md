@@ -1,7 +1,7 @@
 # arena_gz_plugins
 
 gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
-(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`) and a **GUI** plugin (`ViewportCamera`).
+(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RenderPoses`, `ClockPublisher`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
 
@@ -142,6 +142,49 @@ so it neither pushes the fingers nor the robot. `unweld`
 drops the hold and replies the child's current world pose. The reply result is
 false when a model or frame is missing or nothing was welded. A hold ends when
 the child or the link is deleted, and the child gets its collision bitmasks back.
+
+## RenderPoses
+
+Shows another simulator's physics in a gazebo world without physics
+(`sim:=gazebo` with another `sim.physics`). Each `tf2_msgs/TFMessage` on
+`/gazebo/render/poses` moves the world clock to its stamp, sets the model and
+link poses it names, then pauses the world until the next packet. One world
+iteration renders the sensors of a single due time, so the last 160 us before a
+stamp run as eight iterations.
+
+With `ARENA_RENDER_DOMAINS` set (comma separated ROS domains) it subscribes
+`/gazebo/render/poses` in each of them, so several runtimes share one Gazebo.
+It keeps one queue per domain and steps to the earliest head stamp once every
+domain holds a packet, placing every queued packet at or before that stamp
+first, so the clock stays monotone and each runtime's frames carry its own
+stamps. A domain whose last packet is behind the world clock (it joined late,
+restarted or rejoined) is moved onto it: from then on its stamps count that far
+later, it holds the others like any domain, and the plugin publishes the offset
+on `/gazebo/render/offset` in its domain. The runtime bridges its frames through
+`render_restamp`, which moves each frame back by that offset onto the runtime's
+own clock. A domain that stays
+silent for 30 s (since its last packet, or since the first packet of any domain
+if it has not published yet) no longer holds the others back and rejoins with
+its next packet. A paused runtime holds the others for up to these 30 s.
+`PedSkeletonPlugin` subscribes `*/arena_peds` in the same domains.
+
+## ClockPublisher
+
+World plugin that publishes sim time on `/clock`, injected into every world by
+`gazebo.launch.py` except the physics-off one, whose time the pose packets set.
+Its `Reset` keeps the plugin, and a period set at run time, through a world
+reset (gz reloads a system without one). A time goes out when it is the first past a multiple of
+`<period>` (seconds, default 0.02, 0 = every physics step), when sim is paused at
+it (a pause or the end of a step request) and when it is behind the last one (a
+reset). A time never goes out twice in a row. The gz service
+`/world/<world>/clock_period` takes a new period as a `gz.msgs.Double` and answers
+a `gz.msgs.Boolean`.
+
+```xml
+<plugin filename="ClockPublisher" name="arena_gz_plugins::ClockPublisher">
+  <period>0.02</period>
+</plugin>
+```
 
 ## ViewportCamera
 
