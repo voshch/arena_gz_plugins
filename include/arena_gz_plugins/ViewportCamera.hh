@@ -19,6 +19,7 @@ class ViewportCameraPrivate;
 ///   set_view             ViewportSetView             one-shot look from eye toward target
 ///   set_reference_frame  ViewportSetReferenceFrame   frame the view is expressed in
 ///   set_projection       ViewportSetProjection       perspective | orthographic
+///   set_cutaway          ViewportSetCutaway          hide the walls in front of the view
 /// Subscribes to /arena/viewport/cmd_view (ViewportView) for streamed poses and
 /// publishes the live camera pose on /arena/viewport/camera_pose (PoseStamped).
 /// The capture service (ViewportCapture) snaps to an exact pose, renders, and
@@ -57,6 +58,12 @@ private:
 
   /// Set the near clip in m, a negative value restores the camera's own, 0 is a no-op.
   void ApplyClipNear(double _clipNear);
+
+  /// Collect the wall models and their boxes, twice a second while a cutaway is set.
+  void ScanWalls(const gz::sim::EntityComponentManager & _ecm);
+
+  /// Hide the wall visuals the camera sees through, show the others. Render thread.
+  void ApplyCutaway();
 
   /// Fulfil a pending capture request: snap to the exact pose, render, read the
   /// pixels back, and wake the waiting service. No-op if none pending. Render thread.

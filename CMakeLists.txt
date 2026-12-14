@@ -31,6 +31,7 @@ find_package(tf2_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(rosgraph_msgs REQUIRED)
 find_package(viewport_control_msgs REQUIRED)
+find_package(viewport_cutaway REQUIRED)
 
 add_library(PedSkeletonPlugin SHARED
   src/PedSkeletonPlugin.cc
@@ -162,6 +163,7 @@ target_link_libraries(ViewportCamera PUBLIC
   gz-gui8::gz-gui8
   gz-rendering8::gz-rendering8
   gz-math7::gz-math7
+  sdformat14::sdformat14
   Qt5::Core
   Qt5::Quick
   rclcpp::rclcpp
@@ -170,6 +172,7 @@ target_link_libraries(ViewportCamera PUBLIC
   ${sensor_msgs_TARGETS}
   ${builtin_interfaces_TARGETS}
   ${viewport_control_msgs_TARGETS}
+  viewport_cutaway::viewport_cutaway
 )
 install(TARGETS ViewportCamera
   LIBRARY DESTINATION lib
