@@ -8,6 +8,7 @@
 /// ROS lives on its own spin thread, state crosses to the render thread under a mutex.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,13 +16,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <gz/gui/Application.hh>
 #include <gz/gui/GuiEvents.hh>
@@ -33,6 +39,7 @@
 #include <gz/transport/Node.hh>
 
 #include <gz/math/Angle.hh>
+#include <gz/math/Matrix4.hh>
 #include <gz/math/Pose3.hh>
 #include <gz/math/Quaternion.hh>
 #include <gz/math/Vector3.hh>
@@ -43,11 +50,18 @@
 #include <gz/rendering/Image.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
+#include <gz/rendering/Visual.hh>
 
 #include <gz/sim/Entity.hh>
 #include <gz/sim/EntityComponentManager.hh>
 #include <gz/sim/Util.hh>
+#include <gz/sim/components/Geometry.hh>
+#include <gz/sim/components/Model.hh>
 #include <gz/sim/components/Name.hh>
+#include <gz/sim/components/Visual.hh>
+
+#include <sdf/Box.hh>
+#include <sdf/Geometry.hh>
 
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.h>
@@ -57,9 +71,11 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <viewport_control_msgs/msg/viewport_view.hpp>
 #include <viewport_control_msgs/srv/viewport_capture.hpp>
+#include <viewport_control_msgs/srv/viewport_set_cutaway.hpp>
 #include <viewport_control_msgs/srv/viewport_set_projection.hpp>
 #include <viewport_control_msgs/srv/viewport_set_reference_frame.hpp>
 #include <viewport_control_msgs/srv/viewport_set_view.hpp>
+#include <viewport_cutaway/cutaway.hpp>
 
 #include "arena_gz_plugins/ViewportCamera.hh"
 
@@ -70,6 +86,7 @@ using namespace std::chrono_literals;
 
 using SetView = viewport_control_msgs::srv::ViewportSetView;
 using SetReferenceFrame = viewport_control_msgs::srv::ViewportSetReferenceFrame;
+using SetCutaway = viewport_control_msgs::srv::ViewportSetCutaway;
 using SetProjection = viewport_control_msgs::srv::ViewportSetProjection;
 using Capture = viewport_control_msgs::srv::ViewportCapture;
 using ViewportView = viewport_control_msgs::msg::ViewportView;
@@ -97,6 +114,58 @@ constexpr auto kStreamTimeout = 400ms;
 // read as the user grabbing the view, which releases the track.
 constexpr double kManualPosEps = 0.01;  // m
 constexpr double kManualAngEps = 0.01;  // rad
+
+constexpr auto kWallScanPeriod = 500ms;
+// Visual of the door leaves and cabin panels, which hide like walls.
+constexpr const char * kInWallVisual = "in_wall";
+
+viewport_cutaway::Vec3 ToArray(const gz::math::Vector3d & _v)
+{
+  return {_v.X(), _v.Y(), _v.Z()};
+}
+
+// The wall a model belongs to, `<env>/wall_<n>` of `<env>/wall_<n>` and `<env>/wall_<n>_obj_<i>`.
+std::optional<std::string> WallOf(const std::string & _name)
+{
+  if (_name.find("wall_") == std::string::npos)
+    return std::nullopt;
+  static const std::regex kWall("^((?:.*/)?wall_[0-9]+)(?:_obj_[0-9]+)?$");
+  std::smatch match;
+  if (!std::regex_match(_name, match, kWall))
+    return std::nullopt;
+  return match[1].str();
+}
+
+// Every wall of the scene: its models, and its boxes under the index of the wall.
+struct Walls
+{
+  std::vector<std::vector<gz::sim::Entity>> models;
+  std::vector<viewport_cutaway::Box> boxes;
+};
+
+bool SameBoxes(
+  const std::vector<viewport_cutaway::Box> & _a, const std::vector<viewport_cutaway::Box> & _b)
+{
+  return std::equal(_a.begin(), _a.end(), _b.begin(), _b.end(), [](const auto & _x, const auto & _y)
+    {
+      return _x.center == _y.center && _x.axes == _y.axes && _x.half == _y.half && _x.wall == _y.wall;
+    });
+}
+
+// What the hidden walls were picked for.
+struct CutawayState
+{
+  gz::math::Pose3d pose;
+  gz::math::Matrix4d projection;
+  std::shared_ptr<const Walls> walls;
+  int depth{0};
+
+  bool operator==(const CutawayState & _other) const
+  {
+    return this->pose == _other.pose && this->projection == _other.projection &&
+      this->walls == _other.walls && this->depth == _other.depth;
+  }
+};
 
 // Zero-roll look-at: orient a gz camera (forward +X, up +Z) from eye to target.
 gz::math::Quaterniond LookAt(
@@ -284,6 +353,7 @@ public:
   rclcpp::Service<SetView>::SharedPtr setViewSrv;
   rclcpp::Service<SetReferenceFrame>::SharedPtr setReferenceFrameSrv;
   rclcpp::Service<SetProjection>::SharedPtr setProjectionSrv;
+  rclcpp::Service<SetCutaway>::SharedPtr setCutawaySrv;
   rclcpp::Service<Capture>::SharedPtr captureSrv;
   rclcpp::Subscription<ViewportView>::SharedPtr viewSub;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr posePub;
@@ -340,7 +410,17 @@ public:
   std::string captureMsg;
   sensor_msgs::msg::Image captureImage;
 
+  int cutawayDepth{0};                 // wall layers hidden along each line of sight
+  std::shared_ptr<const Walls> walls;  // latest scan, replaced when the wall models changed
+  std::condition_variable wallsCv;     // wakes set_cutaway once the walls are known
+
+  // Update only.
+  std::chrono::steady_clock::time_point wallsScanned;
+
   // Render-thread only.
+  std::optional<CutawayState> appliedCutaway;
+  std::unordered_map<gz::sim::Entity, unsigned int> wallVisuals;  // rendering ids of the wall models
+  std::unordered_set<gz::sim::Entity> hiddenModels;
   std::optional<gz::math::Pose3d> appliedPose;
   unsigned int frameCount{0};
 };
@@ -456,6 +536,21 @@ void ViewportCamera::LoadConfig(const tinyxml2::XMLElement *)
       _res->message = "ok";
     });
 
+  this->dataPtr->setCutawaySrv = this->dataPtr->ros->create_service<SetCutaway>(
+    "/arena/viewport/set_cutaway",
+    [this](const std::shared_ptr<SetCutaway::Request> _req,
+        std::shared_ptr<SetCutaway::Response> _res)
+    {
+      std::unique_lock<std::mutex> lock(this->dataPtr->mutex);
+      this->dataPtr->cutawayDepth = static_cast<int>(
+        std::min<uint32_t>(_req->depth, std::numeric_limits<int>::max()));
+      if (_req->depth == 0)
+        this->dataPtr->walls.reset();
+      _res->success = _req->depth == 0 || this->dataPtr->wallsCv.wait_for(
+        lock, 5s, [this] {return this->dataPtr->walls != nullptr;});
+      _res->message = _res->success ? "ok" : "the GUI has not read the scene's walls yet";
+    });
+
   // Deep queue: every keyframe must reach the buffer, not just the latest one.
   this->dataPtr->viewSub = this->dataPtr->ros->create_subscription<ViewportView>(
     "/arena/viewport/cmd_view",
@@ -548,6 +643,7 @@ void ViewportCamera::Update(
     entity = this->dataPtr->refEntity;
   }
   this->dataPtr->FindGuiRunner();
+  this->ScanWalls(_ecm);
   if (entity.empty())
     return;
 
@@ -577,6 +673,139 @@ void ViewportCamera::Update(
   this->dataPtr->refTargetPose = *pose;
 }
 
+void ViewportCamera::ScanWalls(const gz::sim::EntityComponentManager & _ecm)
+{
+  {
+    std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
+    const auto now = std::chrono::steady_clock::now();
+    if (this->dataPtr->cutawayDepth == 0 ||
+      (this->dataPtr->walls && now - this->dataPtr->wallsScanned < kWallScanPeriod))
+      return;
+    this->dataPtr->wallsScanned = now;
+  }
+
+  auto found = std::make_shared<Walls>();
+  std::unordered_map<std::string, int> indices;
+  std::unordered_map<gz::sim::Entity, int> solid;
+  const auto addModel = [&](const std::string & _wall, gz::sim::Entity _model)
+  {
+    const int index = indices.try_emplace(_wall, static_cast<int>(indices.size())).first->second;
+    if (index == static_cast<int>(found->models.size()))
+      found->models.emplace_back();
+    found->models[index].push_back(_model);
+    return index;
+  };
+  _ecm.Each<gz::sim::components::Model, gz::sim::components::Name>(
+    [&](const gz::sim::Entity & _model, const gz::sim::components::Model *,
+        const gz::sim::components::Name * _name)
+    {
+      const std::optional<std::string> wall = WallOf(_name->Data());
+      if (wall)
+      {
+        const int index = addModel(*wall, _model);
+        if (*wall == _name->Data())
+          solid.emplace(_model, index);
+      }
+      return true;
+    });
+  _ecm.Each<gz::sim::components::Visual, gz::sim::components::Name, gz::sim::components::Geometry>(
+    [&](const gz::sim::Entity & _visual, const gz::sim::components::Visual *,
+        const gz::sim::components::Name * _name, const gz::sim::components::Geometry * _geometry)
+    {
+      const sdf::Box * box = _geometry->Data().BoxShape();
+      if (!box)
+        return true;
+      const gz::sim::Entity model = _ecm.ParentEntity(_ecm.ParentEntity(_visual));
+      if (_name->Data() == kInWallVisual)
+        solid.emplace(model, addModel(std::to_string(model), model));
+      const auto wall = solid.find(model);
+      if (wall == solid.end())
+        return true;
+      const gz::math::Pose3d pose = gz::sim::worldPose(_visual, _ecm);
+      found->boxes.push_back({
+        ToArray(pose.Pos()),
+        {ToArray(pose.Rot().XAxis()), ToArray(pose.Rot().YAxis()), ToArray(pose.Rot().ZAxis())},
+        ToArray(box->Size() / 2.0), wall->second});
+      return true;
+    });
+  {
+    std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
+    const std::shared_ptr<const Walls> & known = this->dataPtr->walls;
+    if (!known || known->models != found->models || !SameBoxes(known->boxes, found->boxes))
+      this->dataPtr->walls = std::move(found);
+  }
+  this->dataPtr->wallsCv.notify_all();
+}
+
+void ViewportCamera::ApplyCutaway()
+{
+  const gz::rendering::CameraPtr & camera = this->dataPtr->camera;
+  CutawayState state{camera->WorldPose(), camera->ProjectionMatrix()};
+  {
+    std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
+    state.depth = this->dataPtr->cutawayDepth;
+    state.walls = this->dataPtr->walls;
+  }
+  std::unordered_set<gz::sim::Entity> & applied = this->dataPtr->hiddenModels;
+  if ((state.depth == 0 && applied.empty()) || this->dataPtr->appliedCutaway == state)
+    return;
+
+  std::unordered_set<gz::sim::Entity> hidden;
+  if (state.walls && state.depth > 0)
+  {
+    const gz::math::Quaterniond & rot = state.pose.Rot();
+    const viewport_cutaway::View view{
+      ToArray(state.pose.Pos()), ToArray(rot.XAxis()), ToArray(rot.YAxis()), ToArray(rot.ZAxis()),
+      1.0 / std::abs(state.projection(0, 0)), 1.0 / std::abs(state.projection(1, 1)),
+      camera->ProjectionType() == gz::rendering::CPT_ORTHOGRAPHIC};
+    for (const int wall : viewport_cutaway::hidden_walls(view, state.walls->boxes, state.depth))
+      hidden.insert(state.walls->models[wall].begin(), state.walls->models[wall].end());
+  }
+
+  const gz::rendering::ScenePtr scene = camera->Scene();
+  std::unordered_map<gz::sim::Entity, unsigned int> & visuals = this->dataPtr->wallVisuals;
+  if (std::any_of(hidden.begin(), hidden.end(),
+    [&visuals](gz::sim::Entity _model) {return !visuals.count(_model);}))
+  {
+    visuals.clear();
+    for (unsigned int i = 0; i < scene->VisualCount(); ++i)
+    {
+      const gz::rendering::VisualPtr visual = scene->VisualByIndex(i);
+      const gz::rendering::Variant data = visual->UserData("gazebo-entity");
+      if (const auto * entity = std::get_if<uint64_t>(&data))
+        visuals.emplace(*entity, visual->Id());
+    }
+  }
+  const auto setVisible = [&](gz::sim::Entity _model, bool _visible)
+  {
+    const auto it = visuals.find(_model);
+    const gz::rendering::VisualPtr visual =
+      it == visuals.end() ? nullptr : scene->VisualById(it->second);
+    if (visual)
+      visual->SetVisible(_visible);
+    return visual != nullptr;
+  };
+  for (const gz::sim::Entity model : applied)
+  {
+    if (!hidden.count(model))
+      setVisible(model, true);
+  }
+  // A model whose visual is not in the render scene yet is tried again next frame.
+  bool complete = true;
+  for (auto it = hidden.begin(); it != hidden.end();)
+  {
+    if (applied.count(*it) || setVisible(*it, false))
+    {
+      ++it;
+      continue;
+    }
+    complete = false;
+    it = hidden.erase(it);
+  }
+  applied = std::move(hidden);
+  this->dataPtr->appliedCutaway = complete ? std::make_optional(state) : std::nullopt;
+}
+
 bool ViewportCamera::eventFilter(QObject * _obj, QEvent * _event)
 {
   if (_event->type() == gz::gui::events::Render::kType)
@@ -585,6 +814,7 @@ bool ViewportCamera::eventFilter(QObject * _obj, QEvent * _event)
     if (this->dataPtr->camera)
     {
       this->ApplyToCamera();
+      this->ApplyCutaway();
       this->MaybeCapture();
     }
   }
@@ -809,6 +1039,7 @@ void ViewportCamera::MaybeCapture()
   if (fov > 0.0)
     camera->SetHFOV(gz::math::Angle(fov));
   this->ApplyClipNear(clipNear);
+  this->ApplyCutaway();
 
   sensor_msgs::msg::Image image;
   bool ok = false;
