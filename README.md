@@ -1,7 +1,7 @@
 # arena_gz_plugins
 
 gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
-(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `ObjectPoses`, `RenderPoses`, `ClockPublisher`) and a **GUI** plugin (`ViewportCamera`).
+(`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RobotTeleport`, `ObjectPoses`, `RenderPoses`, `ClockPublisher`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
 
@@ -142,6 +142,22 @@ so it neither pushes the fingers nor the robot. `unweld`
 drops the hold and replies the child's current world pose. The reply result is
 false when a model or frame is missing or nothing was welded. A hold ends when
 the child or the link is deleted, and the child gets its collision bitmasks back.
+
+## RobotTeleport
+
+World plugin that places a model at a pose with every joint at rest and its base
+at rest or at a given velocity. It works while the world is paused.
+Load it in the world: `<plugin filename="RobotTeleport" name="arena_gz_plugins::RobotTeleport"/>`.
+The gz service `/world/<world>/robot_teleport` takes a `gz.msgs.Odometry` and
+answers a `gz.msgs.Boolean`. The header data `name` names a model of the world and
+`id`, when given, is its entity id and wins over the name. The pose is the model's
+world pose, the twist the world velocity of its canonical link, zero when the
+message has none. Joint positions stay as they are. The reply is false when the
+model is missing or the pose or twist is not finite. The velocity acts for one
+update, then physics and the controllers move the model on. A request whose
+header stamp, a wall time, is over 4 s old when the world takes it is dropped,
+and one the world has not taken within 4 s is withdrawn, both with a false reply,
+so a teleport lands while its caller still waits or not at all.
 
 ## ObjectPoses
 

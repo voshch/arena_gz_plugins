@@ -98,6 +98,22 @@ install(TARGETS CarryWeld
   LIBRARY DESTINATION lib
 )
 
+add_library(RobotTeleport SHARED
+  src/RobotTeleport.cc
+)
+target_include_directories(RobotTeleport PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(RobotTeleport PUBLIC
+  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-math7::gz-math7
+  sdformat14::sdformat14
+)
+install(TARGETS RobotTeleport
+  LIBRARY DESTINATION lib
+)
+
 add_library(ObjectPoses SHARED
   src/ObjectPoses.cc
 )
