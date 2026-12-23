@@ -103,6 +103,9 @@ constexpr const char * kPoseFrame = "map";
 // gets published and the scene would show poses several frames old.
 constexpr unsigned int kCaptureSettleRenders = 2;
 
+// Slack of the capture gate, the world clock stops this close to a pose packet.
+constexpr auto kCaptureTolerance = 5us;
+
 // GuiRunner's queued OnStateQt slot is declared with this spelling of the type.
 namespace msgs = gz::msgs;
 // Publish the camera pose every Nth render frame, ~10 Hz at 60 fps.
@@ -338,7 +341,7 @@ public:
       return;
     const auto & stamp = _msg.stats().sim_time();
     const auto simTime = std::chrono::seconds(stamp.sec()) + std::chrono::nanoseconds(stamp.nsec());
-    if (simTime < this->captureMinSimTime)
+    if (simTime + kCaptureTolerance < this->captureMinSimTime)
     {
       this->captureStage = CaptureStage::AwaitTime;  // step not applied yet, ask again
       return;
@@ -992,7 +995,7 @@ void ViewportCamera::MaybeCapture()
     // the GUI's own time only moves with the throttled state feed. Without a runner
     // to hand the state to, defer until that feed catches up.
     const bool pull = this->dataPtr->guiRunner && !this->dataPtr->stateAsyncSrv.empty();
-    if (!pull && this->dataPtr->latestSimTime < this->dataPtr->captureMinSimTime)
+    if (!pull && this->dataPtr->latestSimTime + kCaptureTolerance < this->dataPtr->captureMinSimTime)
       return;
     if (this->dataPtr->captureMinSimTime.count() > 0)
     {
@@ -1064,7 +1067,10 @@ void ViewportCamera::MaybeCapture()
       image.data[p * 3 + 1] = src[p * channels + 1];
       image.data[p * 3 + 2] = src[p * channels + 2];
     }
-    image.header.stamp = this->dataPtr->ros->now();
+    {
+      std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
+      image.header.stamp = rclcpp::Time(std::chrono::nanoseconds(this->dataPtr->latestSimTime).count());
+    }
     image.header.frame_id = kPoseFrame;
     ok = true;
     message = "ok";
