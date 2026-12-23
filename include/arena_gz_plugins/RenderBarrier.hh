@@ -16,6 +16,17 @@ struct DomainHead
   std::chrono::steady_clock::duration offset{0};
 };
 
+/// How far the packets of one runtime's envs may arrive out of order, an older stamp is a restarted runtime.
+constexpr std::chrono::steady_clock::duration kReorder = std::chrono::seconds(1);
+
+/// The newest stamp of a domain once a packet stamped _stamp has arrived after _last.
+inline std::chrono::steady_clock::duration Newest(
+  const std::optional<std::chrono::steady_clock::duration> & _last,
+  std::chrono::steady_clock::duration _stamp)
+{
+  return _last && _stamp < *_last && *_last - _stamp < kReorder ? *_last : _stamp;
+}
+
 /// Why a domain does not hold the others back.
 enum class Skip { kNone, kSilent };
 

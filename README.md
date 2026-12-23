@@ -188,7 +188,9 @@ restarted or rejoined) is moved onto it: from then on its stamps count that far
 later, it holds the others like any domain, and the plugin publishes the offset
 on `/gazebo/render/offset` in its domain. The runtime bridges its frames through
 `render_restamp`, which moves each frame back by that offset onto the runtime's
-own clock. A domain that stays
+own clock. The envs of one runtime publish in the same domain, so a packet less
+than 1 s behind the newest of its domain is another env's and moves nothing. A
+domain that stays
 silent for 30 s (since its last packet, or since the first packet of any domain
 if it has not published yet) no longer holds the others back and rejoins with
 its next packet. A paused runtime holds the others for up to these 30 s.

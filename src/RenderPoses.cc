@@ -222,7 +222,7 @@ void RenderPoses::Configure(
           return;
         {
           std::lock_guard<std::mutex> lock(dataPtr->mutex);
-          queue->last = Stamp(*_packet);
+          queue->last = Newest(queue->last, Stamp(*_packet));
           queue->packets.push_back(std::move(_packet));
           queue->arrived = std::chrono::steady_clock::now();
           if (!dataPtr->started)

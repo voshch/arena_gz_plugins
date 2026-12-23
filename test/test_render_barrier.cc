@@ -7,6 +7,7 @@
 #include "arena_gz_plugins/RenderBarrier.hh"
 
 using arena_gz_plugins::Barrier;
+using arena_gz_plugins::Newest;
 using arena_gz_plugins::DomainHead;
 using arena_gz_plugins::EarliestHead;
 using arena_gz_plugins::Skip;
@@ -109,4 +110,16 @@ TEST(RenderBarrier, ARebasedDomainThatRestartsAgainIsRebasedAgain)
 TEST(RenderBarrier, ADomainThatCaughtUpHoldsTheOthersAgain)
 {
   EXPECT_EQ(Decide({Queued(40), Drained(seconds(0), 10)}).skipped, (std::vector<Skip>{Skip::kNone, Skip::kNone}));
+}
+
+TEST(RenderBarrier, AnotherEnvsLatePacketDoesNotMoveItsDomain)
+{
+  const DomainHead head{std::nullopt, Newest(milliseconds(10), milliseconds(4)), kNow};
+  EXPECT_EQ(Decide({head}).offsets, (std::vector<steady_clock::duration>{milliseconds(0)}));
+}
+
+TEST(RenderBarrier, ARestartedRuntimeMovesItsDomain)
+{
+  EXPECT_EQ(Newest(seconds(40), milliseconds(4)), milliseconds(4));
+  EXPECT_EQ(Newest(std::nullopt, milliseconds(4)), milliseconds(4));
 }
