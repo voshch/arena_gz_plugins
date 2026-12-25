@@ -1,6 +1,6 @@
 # arena_gz_plugins
 
-gz-sim 8 (Harmonic) C++ plugins for Arena-Rosnav: server-side **system** plugins
+gz-sim 10 (Jetty) C++ plugins for Arena-Rosnav: server-side **system** plugins
 (`PedSkeletonPlugin`, `ArticulatedDrive`, `CarryWeld`, `RobotTeleport`, `ObjectPoses`, `RenderPoses`, `ClockPublisher`) and a **GUI** plugin (`ViewportCamera`).
 
 ## PedSkeletonPlugin
@@ -70,7 +70,7 @@ lowest of them is level with the pose, the floor for a standing ped. A rig with 
 template without a `.rig` file, a `.dae` idle clip or a skin skeleton keeps
 the clip-scrub path. The pose math is in `include/arena_gz_plugins/BodyRig.hh`.
 
-`BoneTransforms` is not in stock gz-sim 8. It comes from the gz-sim overlay that
+`BoneTransforms` is not in stock gz-sim 10. It comes from the gz-sim overlay that
 `arena feature gazebo update` builds, which then rebuilds this package. CMake checks
 for the component, and a build against stock gz-sim warns and clip-scrubs every
 actor.

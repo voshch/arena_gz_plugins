@@ -3,23 +3,27 @@ project(arena_gz_plugins)
 
 find_package(ament_cmake REQUIRED)
 
-# gz-sim 8 (Harmonic)
-find_package(gz-sim8 REQUIRED)
-set(GZ_SIM_VER ${gz-sim8_VERSION_MAJOR})
+find_package(gz_sim_vendor REQUIRED)
+find_package(gz-sim REQUIRED)
 
-# gz-math 7 (Pose3d / Quaterniond)
-find_package(gz-math7 REQUIRED)
+# Pose3d / Quaterniond
+find_package(gz_math_vendor REQUIRED)
+find_package(gz-math REQUIRED)
 
-# gz-common 5 graphics (skin skeleton + idle clip for per-bone actor driving)
-find_package(gz-common5 REQUIRED COMPONENTS graphics)
+# gz-common graphics (skin skeleton + idle clip for per-bone actor driving)
+find_package(gz_common_vendor REQUIRED)
+find_package(gz-common REQUIRED COMPONENTS graphics)
 
-# sdformat 14 (sdf::Root / sdf::Actor, for runtime actor creation)
-find_package(sdformat14 REQUIRED)
+# sdformat (sdf::Root / sdf::Actor, for runtime actor creation)
+find_package(sdformat_vendor REQUIRED)
+find_package(sdformat REQUIRED)
 
-# gz-gui 8 / gz-rendering 8 / Qt 5 (ViewportCamera GUI plugin)
-find_package(gz-gui8 REQUIRED)
-find_package(gz-rendering8 REQUIRED)
-find_package(Qt5 REQUIRED COMPONENTS Core Quick)
+# ViewportCamera GUI plugin, on the Qt gz-gui links
+find_package(gz_gui_vendor REQUIRED)
+find_package(gz-gui REQUIRED)
+find_package(gz_rendering_vendor REQUIRED)
+find_package(gz-rendering REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick)
 
 # ROS 2
 find_package(rclcpp REQUIRED)
@@ -41,17 +45,17 @@ target_include_directories(PedSkeletonPlugin PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(PedSkeletonPlugin PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-math7::gz-math7
-  gz-common5::graphics
-  sdformat14::sdformat14
+  gz-sim::gz-sim
+  gz-math::gz-math
+  gz-common::graphics
+  sdformat::sdformat
   rclcpp::rclcpp
   ${arena_people_msgs_TARGETS}
 )
 
 # components::BoneTransforms comes from the gz-sim overlay (arena feature gazebo update)
 include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_LIBRARIES gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER})
+set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
 check_cxx_source_compiles("
 #include <gz/sim/components/Actor.hh>
 int main() { gz::sim::components::BoneTransforms bones; return 0; }
@@ -60,7 +64,7 @@ unset(CMAKE_REQUIRED_LIBRARIES)
 if(GZ_SIM_HAS_BONE_TRANSFORMS)
   target_compile_definitions(PedSkeletonPlugin PRIVATE ARENA_GZ_BONE_TRANSFORMS)
 else()
-  message(WARNING "gz-sim${GZ_SIM_VER} has no BoneTransforms component, PedSkeletonPlugin "
+  message(WARNING "gz-sim has no BoneTransforms component, PedSkeletonPlugin "
     "scrubs actor clips only. `arena feature gazebo update` builds the overlay.")
 endif()
 
@@ -76,7 +80,7 @@ target_include_directories(ArticulatedDrive PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(ArticulatedDrive PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-sim::gz-sim
 )
 install(TARGETS ArticulatedDrive
   LIBRARY DESTINATION lib
@@ -90,9 +94,9 @@ target_include_directories(CarryWeld PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(CarryWeld PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-math7::gz-math7
-  sdformat14::sdformat14
+  gz-sim::gz-sim
+  gz-math::gz-math
+  sdformat::sdformat
 )
 install(TARGETS CarryWeld
   LIBRARY DESTINATION lib
@@ -106,9 +110,9 @@ target_include_directories(RobotTeleport PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(RobotTeleport PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-math7::gz-math7
-  sdformat14::sdformat14
+  gz-sim::gz-sim
+  gz-math::gz-math
+  sdformat::sdformat
 )
 install(TARGETS RobotTeleport
   LIBRARY DESTINATION lib
@@ -122,8 +126,8 @@ target_include_directories(ObjectPoses PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(ObjectPoses PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-math7::gz-math7
+  gz-sim::gz-sim
+  gz-math::gz-math
   rclcpp::rclcpp
   ${tf2_msgs_TARGETS}
 )
@@ -139,8 +143,8 @@ target_include_directories(RenderPoses PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(RenderPoses PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-math7::gz-math7
+  gz-sim::gz-sim
+  gz-math::gz-math
   rclcpp::rclcpp
   ${tf2_msgs_TARGETS}
   ${builtin_interfaces_TARGETS}
@@ -169,7 +173,7 @@ target_include_directories(ClockPublisher PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(ClockPublisher PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+  gz-sim::gz-sim
   rclcpp::rclcpp
   ${rosgraph_msgs_TARGETS}
 )
@@ -180,8 +184,8 @@ install(TARGETS ClockPublisher
 # GUI plugin: moc the Q_OBJECT header explicitly so its meta-object, vtable and
 # typeinfo are emitted (gz dlopens the plugin and resolves its typeinfo); qrc embeds
 # the card QML.
-qt5_wrap_cpp(VIEWPORT_CAMERA_MOC include/arena_gz_plugins/ViewportCamera.hh)
-qt5_add_resources(VIEWPORT_CAMERA_RCC src/ViewportCamera.qrc)
+qt6_wrap_cpp(VIEWPORT_CAMERA_MOC include/arena_gz_plugins/ViewportCamera.hh)
+qt6_add_resources(VIEWPORT_CAMERA_RCC src/ViewportCamera.qrc)
 add_library(ViewportCamera SHARED
   src/ViewportCamera.cc
   ${VIEWPORT_CAMERA_MOC}
@@ -192,13 +196,13 @@ target_include_directories(ViewportCamera PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(ViewportCamera PUBLIC
-  gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
-  gz-gui8::gz-gui8
-  gz-rendering8::gz-rendering8
-  gz-math7::gz-math7
-  sdformat14::sdformat14
-  Qt5::Core
-  Qt5::Quick
+  gz-sim::gz-sim
+  gz-gui::gz-gui
+  gz-rendering::gz-rendering
+  gz-math::gz-math
+  sdformat::sdformat
+  Qt6::Core
+  Qt6::Quick
   rclcpp::rclcpp
   tf2_ros::tf2_ros
   ${geometry_msgs_TARGETS}
@@ -234,7 +238,7 @@ if(BUILD_TESTING)
   )
   add_dependencies(test_clock_publisher ClockPublisher)
   target_link_libraries(test_clock_publisher
-    gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    gz-sim::gz-sim
     rclcpp::rclcpp
     ${rosgraph_msgs_TARGETS}
   )
@@ -245,7 +249,7 @@ if(BUILD_TESTING)
   )
   add_dependencies(test_object_poses ObjectPoses)
   target_link_libraries(test_object_poses
-    gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    gz-sim::gz-sim
     rclcpp::rclcpp
     ${tf2_msgs_TARGETS}
   )
