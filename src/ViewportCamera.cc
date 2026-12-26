@@ -62,6 +62,7 @@
 
 #include <sdf/Box.hh>
 #include <sdf/Geometry.hh>
+#include <sdf/Mesh.hh>
 
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.h>
@@ -125,6 +126,17 @@ constexpr const char * kInWallVisual = "in_wall";
 viewport_cutaway::Vec3 ToArray(const gz::math::Vector3d & _v)
 {
   return {_v.X(), _v.Y(), _v.Z()};
+}
+
+// Size of a box, or of a unit cube mesh of Arena's textured boxes, which its scale stretches to it.
+std::optional<gz::math::Vector3d> BoxSize(const sdf::Geometry & _geometry)
+{
+  if (const sdf::Box * box = _geometry.BoxShape())
+    return box->Size();
+  const sdf::Mesh * mesh = _geometry.MeshShape();
+  if (mesh && mesh->Uri().find("/tiled_box_") != std::string::npos)
+    return mesh->Scale();
+  return std::nullopt;
 }
 
 // The wall a model belongs to, `<env>/wall_<n>` of `<env>/wall_<n>` and `<env>/wall_<n>_obj_<i>`.
@@ -715,8 +727,8 @@ void ViewportCamera::ScanWalls(const gz::sim::EntityComponentManager & _ecm)
     [&](const gz::sim::Entity & _visual, const gz::sim::components::Visual *,
         const gz::sim::components::Name * _name, const gz::sim::components::Geometry * _geometry)
     {
-      const sdf::Box * box = _geometry->Data().BoxShape();
-      if (!box)
+      const std::optional<gz::math::Vector3d> size = BoxSize(_geometry->Data());
+      if (!size)
         return true;
       const gz::sim::Entity model = _ecm.ParentEntity(_ecm.ParentEntity(_visual));
       if (_name->Data() == kInWallVisual)
@@ -728,7 +740,7 @@ void ViewportCamera::ScanWalls(const gz::sim::EntityComponentManager & _ecm)
       found->boxes.push_back({
         ToArray(pose.Pos()),
         {ToArray(pose.Rot().XAxis()), ToArray(pose.Rot().YAxis()), ToArray(pose.Rot().ZAxis())},
-        ToArray(box->Size() / 2.0), wall->second});
+        ToArray(*size / 2.0), wall->second});
       return true;
     });
   {
