@@ -452,13 +452,20 @@ ViewportCamera::~ViewportCamera()
     this->dataPtr->spinThread.join();
 }
 
-void ViewportCamera::LoadConfig(const tinyxml2::XMLElement *)
+void ViewportCamera::LoadConfig(const tinyxml2::XMLElement * _pluginElem)
 {
   if (this->title.empty())
-    this->title = "Arena viewport camera";
+    this->title = "Viewport camera";
 
   // Render events arrive through the main-window event stream.
-  gz::gui::App()->findChild<gz::gui::MainWindow *>()->installEventFilter(this);
+  auto * mainWindow = gz::gui::App()->findChild<gz::gui::MainWindow *>();
+  mainWindow->installEventFilter(this);
+
+  if (_pluginElem != nullptr)
+  {
+    if (const auto * windowTitle = _pluginElem->FirstChildElement("window_title"))
+      mainWindow->QuickWindow()->setProperty("title", windowTitle->GetText());
+  }
 
   if (!rclcpp::ok())
     rclcpp::init(0, nullptr);

@@ -292,7 +292,7 @@ ros2 topic pub --once /arena/viewport/cmd_view arena_runtime_msgs/msg/ViewportVi
 ### Launch
 
 `gazebo.launch.py` derives a gui.config at launch from gz's own default
-(`~/.gz/sim/8/gui.config`): it appends this plugin, pins the render engine, and passes
+(`~/.gz/sim/10/gui.config`): it appends this plugin, pins the render engine, sets the window title through its `<window_title>` (none with `anon:=true`), and passes
 the result via `--gui-config`, with `GZ_GUI_PLUGIN_PATH` pointed at the built library.
 `--gui-config` replaces the whole plugin list (gz does not merge), so starting from the
 default is what keeps the rest of the GUI intact. gz only writes that default on its
